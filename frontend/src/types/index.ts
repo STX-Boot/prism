@@ -250,6 +250,10 @@ export type AuthorizationCredentials =
       address: string;
       nonce: string;
       expirationLedger: number;
+      /** Set for AddressV2 or delegated address credentials. */
+      variant?: "v2" | "delegated";
+      /** Delegate addresses, when authorized via AddressWithDelegates. */
+      delegates?: string[];
     }
   | { kind: "other"; type: string };
 

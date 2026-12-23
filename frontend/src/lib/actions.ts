@@ -11,9 +11,15 @@ import {
   type SimulationResult,
 } from "./soroban";
 import { rateLimitAction } from "./rate-limit";
-import { simulateInputError } from "./simulate-limits";
+import { MAX_SIMULATE_BYTES, simulateInputError } from "./simulate-limits";
 import type { ContractTypeDef, StorageEntry } from "@/types";
 import { isContractId } from "./strkey-validation";
+
+const encoder = new TextEncoder();
+
+function byteLength(text: string): number {
+  return encoder.encode(text).byteLength;
+}
 
 // Server actions are public POST endpoints, so each one is rate-limited like
 // the route it mirrors (#227). The scopes match those routes, so a simulation
@@ -31,6 +37,12 @@ export async function lookupStorageKeyAction(
 ): Promise<StorageEntry | { error: string }> {
   if (!isContractId(contractId)) return { error: "Invalid contract ID" };
   if (!rawKey.trim()) return { error: "Enter a key to look up." };
+  if (byteLength(rawKey) > MAX_SIMULATE_BYTES) {
+    return { error: `Key is larger than ${MAX_SIMULATE_BYTES / 1024} KB.` };
+  }
+  if (byteLength(JSON.stringify(types)) > MAX_SIMULATE_BYTES) {
+    return { error: `types is larger than ${MAX_SIMULATE_BYTES / 1024} KB.` };
+  }
   try {
     const key = parseStorageKeyInput(rawKey.trim(), kind, types);
     const entry = await lookupStorageEntry(contractId, key, durability);

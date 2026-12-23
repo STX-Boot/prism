@@ -48,9 +48,11 @@ import {
   getIndexedInvocations,
   getIndexedEvents,
   getIndexedStorageEntries,
+  getIndexedStorageEntriesPage,
   getIndexedInvocationReturnValue,
   getIndexedTransactionEvents,
 } from "./indexed-db";
+import { encodeStorageCursor, type StorageCursor } from "./storage-cursor";
 import { formatHostError } from "./contract-error";
 
 const RPC_URL = config.sorobanRpcUrl;
@@ -291,23 +293,34 @@ export async function lookupStorageEntry(
   }
 }
 
-export async function getFullStorageEntries(
-  contractId: string
-): Promise<StorageEntry[]> {
-  if (!isIndexerConfigured()) return [];
+export interface FullStoragePage {
+  entries: StorageEntry[];
+  /** Pass back as `cursor` for the next page; null on the last page. */
+  nextCursor: string | null;
+}
+
+/** One page of a contract's full indexed storage. Requires an indexer; otherwise returns an empty page. */
+export async function getFullStorageEntriesPage(
+  contractId: string,
+  { limit, cursor }: { limit: number; cursor?: StorageCursor }
+): Promise<FullStoragePage> {
+  if (!isIndexerConfigured()) return { entries: [], nextCursor: null };
   const [indexed, latest] = await Promise.all([
-    getIndexedStorageEntries(contractId),
+    getIndexedStorageEntriesPage(contractId, { limit, after: cursor }),
     latestLedgerSeq(),
   ]);
-  return indexed.map((e) => {
-    const entry: StorageEntry = {
-      key: e.keyDisplay,
-      value: e.valueDisplay,
-      durability: e.durability as StorageEntry["durability"],
-      liveUntilLedgerSeq: e.liveUntilLedger ?? undefined,
-    };
-    return latest === null ? entry : withStorageState(entry, latest);
-  });
+  return {
+    entries: indexed.entries.map((e) => {
+      const entry: StorageEntry = {
+        key: e.keyDisplay,
+        value: e.valueDisplay,
+        durability: e.durability as StorageEntry["durability"],
+        liveUntilLedgerSeq: e.liveUntilLedger ?? undefined,
+      };
+      return latest === null ? entry : withStorageState(entry, latest);
+    }),
+    nextCursor: indexed.nextCursor ? encodeStorageCursor(indexed.nextCursor) : null,
+  };
 }
 
 /**

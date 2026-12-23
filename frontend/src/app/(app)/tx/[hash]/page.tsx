@@ -376,6 +376,37 @@ export default async function TxPage({ params }: Props) {
                     link={addressHref(op.sourceAccount)}
                   />
                 )}
+                {op.balanceChanges && op.balanceChanges.length > 0 && (
+                  <div className="mt-3">
+                    <p className="text-xs text-prism-muted mb-2">
+                      Asset balance changes
+                    </p>
+                    <div className="rounded-lg border border-prism-border overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-prism-surface border-b border-prism-border">
+                          <tr>
+                            <th className="text-left px-3 py-2 text-prism-muted font-medium">Type</th>
+                            <th className="text-left px-3 py-2 text-prism-muted font-medium">From</th>
+                            <th className="text-left px-3 py-2 text-prism-muted font-medium">To</th>
+                            <th className="text-left px-3 py-2 text-prism-muted font-medium">Asset</th>
+                            <th className="text-right px-3 py-2 text-prism-muted font-medium">Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {op.balanceChanges.map((change, i) => (
+                            <tr key={i} className="border-b border-prism-border last:border-0 font-mono">
+                              <td className="px-3 py-2 text-prism-accent">{change.type}</td>
+                              <td className="px-3 py-2 break-all">{change.from ?? "—"}</td>
+                              <td className="px-3 py-2 break-all">{change.to ?? "—"}</td>
+                              <td className="px-3 py-2">{change.asset}</td>
+                              <td className="px-3 py-2 text-right">{change.amount}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
                 {op.fields.map((field) => (
                   <DetailRow
                     key={field.label}

@@ -75,11 +75,25 @@ export interface OperationField {
  * get their key fields pulled out; everything else is dumped generically and
  * flagged with `raw`.
  */
+/** One classic asset movement an invoke_host_function call caused, as Horizon reports it. */
+export interface AssetBalanceChange {
+  /** transfer, mint, burn or clawback. */
+  type: string;
+  /** Absent for a mint, which has no sender. */
+  from?: string;
+  /** Absent for a burn, which has no recipient. */
+  to?: string;
+  asset: string;
+  amount: string;
+}
+
 export interface OperationRecord {
   id: string;
   type: string;
   sourceAccount?: string;
   fields: OperationField[];
+  /** Asset movements an invoke_host_function operation caused. */
+  balanceChanges?: AssetBalanceChange[];
   raw: boolean;
 }
 

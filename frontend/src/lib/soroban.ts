@@ -10,6 +10,7 @@ import {
 } from "@stellar/stellar-sdk";
 import { isAccountId } from "./strkey-validation";
 import type {
+  AuthorizationEntry,
   ContractEvent,
   ContractInfo,
   ContractWasmInfo,
@@ -21,9 +22,9 @@ import {
   coerceArgInput,
   decodeInvocation,
   decodeScVal,
+  decodeSimulationAuthorizations,
   decodeSimulationEvents,
   decodeSimulationFootprint,
-  describeAuthorizations,
   parseContractEvents,
   parseContractSpec,
   parseContractTypes,
@@ -787,8 +788,8 @@ export interface SimulationResult {
   error?: string;
   resourceFeeStroops?: string;
   instructions?: number;
-  /** Human-readable "signer authorizes call" lines from `result.auth`. */
-  auth?: string[];
+  /** Decoded authorization entries (signer + call tree) from `result.auth`. */
+  auth?: AuthorizationEntry[];
   /** Contract events emitted during the simulation. */
   events?: ContractEvent[];
   /** Storage footprint and I/O figures from `transactionData`. */
@@ -845,7 +846,7 @@ export async function simulateInvocation(
       resourceFeeStroops: String(sim.minResourceFee),
       instructions: resources.instructions(),
       auth: sim.result?.auth
-        ? describeAuthorizations(sim.result.auth)
+        ? decodeSimulationAuthorizations(sim.result.auth)
         : undefined,
       events: decodeSimulationEvents(sim.events, contractId),
       footprint: decodeSimulationFootprint(resources),

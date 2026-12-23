@@ -18,11 +18,13 @@ import {
   scValTypeLabel,
   coerceArgInput,
   parseContractSpec,
+  parseContractWasmSpec,
   identifyXdr,
   decodeAnyXdr,
   getResourceUsage,
   parseContractEvents,
   parseContractTypes,
+  _setSpecSectionReaderForTesting,
   decodeTransactionFailure,
   base64FromQueryParam,
   type ParsedTypeDef,
@@ -196,6 +198,22 @@ describe("coerceArgInput", () => {
       "is not valid hex."
     );
   });
+
+  it("validates Symbol arguments: length and allowed characters", () => {
+    expect(coerceArgInput("ok_symbol_1", "Symbol").sym().toString()).toBe(
+      "ok_symbol_1"
+    );
+    expect(() => coerceArgInput("", "Symbol")).toThrow(/not a valid Symbol/);
+    expect(() => coerceArgInput("a".repeat(33), "Symbol")).toThrow(
+      /not a valid Symbol/
+    );
+    expect(() => coerceArgInput("has space", "Symbol")).toThrow(
+      /not a valid Symbol/
+    );
+    expect(() => coerceArgInput("bad-dash", "Symbol")).toThrow(
+      /not a valid Symbol/
+    );
+  });
 });
 
 describe("coerceArgInput integer ranges", () => {
@@ -262,6 +280,29 @@ describe("coerceArgInput integer ranges", () => {
     "rejects decimal and non-numeric input for $type",
     ({ type }) => {
       for (const bad of ["1.5", "1e3", "abc", ""]) {
+        expect(() => coerceArgInput(bad, type)).toThrow(
+          `is not a valid ${type}.`
+        );
+      }
+    }
+  );
+});
+
+describe("coerceArgInput Timepoint and Duration", () => {
+  it.each([
+    ["Timepoint", "scvTimepoint"],
+    ["Duration", "scvDuration"],
+  ])("encodes %s as its unsigned 64-bit ScVal", (type, scvName) => {
+    expect(coerceArgInput("0", type).switch().name).toBe(scvName);
+    expect(coerceArgInput("18446744073709551615", type).switch().name).toBe(
+      scvName
+    );
+  });
+
+  it.each(["Timepoint", "Duration"])(
+    "rejects invalid %s input",
+    (type) => {
+      for (const bad of ["", "-1", "1.5", "18446744073709551616", "abc"]) {
         expect(() => coerceArgInput(bad, type)).toThrow(
           `is not a valid ${type}.`
         );
@@ -1158,6 +1199,88 @@ describe("coerceArgInput with compound types", () => {
   });
 });
 
+describe("parseContractWasmSpec / build metadata", () => {
+  function metaEntry(key: string, value: string) {
+    return xdr.ScMetaEntry.scMetaV0(new xdr.ScMetaV0({ key, val: value }));
+  }
+  function envEntry(protocol: number, preRelease = 0) {
+    return xdr.ScEnvMetaEntry.scEnvMetaKindInterfaceVersion(
+      new xdr.ScEnvMetaEntryInterfaceVersion({
+        protocol,
+        preRelease,
+      })
+    );
+  }
+  function wasmWithSections(
+    sections: Array<{ name: string; entries: unknown[] }>
+  ): Buffer {
+    const leb128 = (value: number): Buffer => {
+      const bytes: number[] = [];
+      let remaining = value;
+      do {
+        let byte = remaining & 0x7f;
+        remaining >>>= 7;
+        if (remaining !== 0) byte |= 0x80;
+        bytes.push(byte);
+      } while (remaining !== 0);
+      return Buffer.from(bytes);
+    };
+    const parts: Buffer[] = [
+      Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]),
+    ];
+    for (const section of sections) {
+      const name = Buffer.from(section.name);
+      const body = Buffer.concat([
+        leb128(name.length),
+        name,
+        ...section.entries.map((entry: any) => Buffer.from(entry.toXDR())),
+      ]);
+      parts.push(Buffer.from([0x00]));
+      parts.push(leb128(body.length));
+      parts.push(body);
+    }
+    return Buffer.concat(parts);
+  }
+
+  it("parses contractmetav0 and contractenvmetav0 metadata", () => {
+    const wasm = wasmWithSections([
+      {
+        name: "contractmetav0",
+        entries: [metaEntry("rsver", "1.80.0"), metaEntry("rssdkver", "21.2.0#abcd")],
+      },
+      { name: "contractenvmetav0", entries: [envEntry(21, 0)] },
+      { name: "contractspecv0", entries: [] },
+    ]);
+
+    const parsed = parseContractWasmSpec(wasm);
+    expect(parsed.build.meta).toEqual([
+      { key: "rsver", value: "1.80.0" },
+      { key: "rssdkver", value: "21.2.0#abcd" },
+    ]);
+    expect(parsed.build.env).toMatchObject({
+      protocol: 21,
+      preRelease: 0,
+      interfaceVersion: "21",
+    });
+  });
+
+  it("reads the spec section only once per WASM parse", () => {
+    let reads = 0;
+    _setSpecSectionReaderForTesting((wasm: Buffer) => {
+      reads++;
+      // minimal real behavior: no spec sections
+      return [];
+    });
+    try {
+      const parsed = parseContractWasmSpec(Buffer.from("not-wasm"));
+      expect(parsed.functions).toEqual([]);
+      expect(reads).toBe(1);
+    } finally {
+      _setSpecSectionReaderForTesting(null);
+    }
+  });
+});
+
 describe("parseContractTypes", () => {
   function structEntry() {
     return xdr.ScSpecEntry.scSpecEntryUdtStructV0(
@@ -1167,7 +1290,7 @@ describe("parseContractTypes", () => {
         name: "Note",
         fields: [
           new xdr.ScSpecUdtStructFieldV0({
-            doc: "",
+            doc: "The note owner.",
             name: "author",
             type: xdr.ScSpecTypeDef.scSpecTypeAddress(),
           }),
@@ -1189,11 +1312,11 @@ describe("parseContractTypes", () => {
         name: "DataKey",
         cases: [
           xdr.ScSpecUdtUnionCaseV0.scSpecUdtUnionCaseVoidV0(
-            new xdr.ScSpecUdtUnionCaseVoidV0({ doc: "", name: "Admin" })
+            new xdr.ScSpecUdtUnionCaseVoidV0({ doc: "The administrator key.", name: "Admin" })
           ),
           xdr.ScSpecUdtUnionCaseV0.scSpecUdtUnionCaseTupleV0(
             new xdr.ScSpecUdtUnionCaseTupleV0({
-              doc: "",
+              doc: "A note key.",
               name: "Note",
               type: [xdr.ScSpecTypeDef.scSpecTypeSymbol()],
             })
@@ -1211,7 +1334,7 @@ describe("parseContractTypes", () => {
         name: "Error",
         cases: [
           new xdr.ScSpecUdtErrorEnumCaseV0({
-            doc: "",
+            doc: "The contract was not initialized.",
             name: "NotInitialized",
             value: 2,
           }),
@@ -1227,8 +1350,8 @@ describe("parseContractTypes", () => {
       name: "Note",
       doc: "A stored note.",
       fields: [
-        { name: "author", type: "Address" },
-        { name: "revision", type: "U32" },
+        { name: "author", type: "Address", doc: "The note owner." },
+        { name: "revision", type: "U32", doc: undefined },
       ],
     });
   });
@@ -1239,8 +1362,8 @@ describe("parseContractTypes", () => {
     expect(def).toMatchObject({
       name: "DataKey",
       cases: [
-        { name: "Admin", types: [] },
-        { name: "Note", types: ["Symbol"] },
+        { name: "Admin", types: [], doc: "The administrator key." },
+        { name: "Note", types: ["Symbol"], doc: "A note key." },
       ],
     });
   });
@@ -1250,7 +1373,7 @@ describe("parseContractTypes", () => {
     expect(def).toMatchObject({
       kind: "error",
       name: "Error",
-      cases: [{ name: "NotInitialized", value: 2 }],
+      cases: [{ name: "NotInitialized", value: 2, doc: "The contract was not initialized." }],
     });
   });
 
@@ -1306,6 +1429,7 @@ describe("coerceArgInput with the contract's own types", () => {
       kind: "enum",
       name: "Level",
       cases: [
+        { name: "Zero", value: 0 },
         { name: "Low", value: 1 },
         { name: "High", value: 9 },
       ],
@@ -1368,6 +1492,13 @@ describe("coerceArgInput with the contract's own types", () => {
   it("encodes a u32 enum by case name or discriminant", () => {
     expect(coerceArgInput("High", "Level", types).u32()).toBe(9);
     expect(coerceArgInput("9", "Level", types).u32()).toBe(9);
+    expect(coerceArgInput("0", "Level", types).u32()).toBe(0);
+  });
+
+  it("rejects empty enum input and lists the cases", () => {
+    expect(() => coerceArgInput("", "Level", types)).toThrow(
+      /Level has no case \(empty\).*Zero, Low, High/
+    );
   });
 
   it("recurses so a struct can hold the contract's other types", () => {
@@ -1387,6 +1518,9 @@ describe("coerceArgInput with the contract's own types", () => {
     expect(() => coerceArgInput('{"author":"G"}', "Note", types)).toThrow(
       /missing field\(s\): revision/
     );
+    expect(() =>
+      coerceArgInput('{"author":"G","revision":1,"amout":5}', "Note", types)
+    ).toThrow(/unknown field\(s\): amout.*Declared fields: author, revision/);
     expect(() => coerceArgInput("Nope", "Level", types)).toThrow(
       /no case Nope/
     );

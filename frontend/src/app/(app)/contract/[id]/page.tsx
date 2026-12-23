@@ -5,9 +5,10 @@ import {
   getContractWasmInfo,
   getContractEventsPage,
   getInvocationHistoryPage,
-  getFullStorageEntries,
+  getFullStorageEntriesPage,
 } from "@/lib/soroban";
 import {
+  getIndexedContractsByWasmHash,
   getIndexedGaps,
   getIndexedWasmUpgrades,
   getIndexerCursor,
@@ -19,10 +20,15 @@ import LiveInvocationHistory from "@/components/LiveInvocationHistory";
 import InvokeTool from "@/components/InvokeTool";
 import LiveEventLog from "@/components/LiveEventLog";
 import CopyButton from "@/components/CopyButton";
-import SectionHeader from "@/components/SectionHeader";
 import IndexerStatus from "@/components/IndexerStatus";
 import IndexerGapsNotice from "@/components/IndexerGapsNotice";
-import { EVENT_PAGE_SIZE, INVOCATION_PAGE_SIZE } from "@/lib/contract-lists";
+import ContractsSharingWasm from "@/components/ContractsSharingWasm";
+import {
+  EVENT_PAGE_SIZE,
+  INVOCATION_PAGE_SIZE,
+  STORAGE_PAGE_SIZE,
+  WASM_SHARE_LIST_LIMIT,
+} from "@/lib/contract-lists";
 
 export const dynamic = "force-dynamic";
 
@@ -61,23 +67,23 @@ export default async function ContractPage({ params }: Props) {
     historyGaps,
     indexerCursor,
     wasmUpgrades,
+    wasmSiblings,
   ] = await Promise.all([
     info?.executable === "wasm"
       ? getContractWasmInfo(contractId, info)
       : Promise.resolve(null),
     getContractEventsPage(contractId, { limit: EVENT_PAGE_SIZE }),
     getInvocationHistoryPage(contractId, { limit: INVOCATION_PAGE_SIZE }),
-    getFullStorageEntries(contractId),
+    getFullStorageEntriesPage(contractId, { limit: STORAGE_PAGE_SIZE }),
     getIndexedGaps(),
     getIndexerCursor(),
     getIndexedWasmUpgrades(contractId),
+    info?.wasmHash
+      ? getIndexedContractsByWasmHash(info.wasmHash, contractId, WASM_SHARE_LIST_LIMIT)
+      : Promise.resolve({ contracts: [], total: 0 }),
   ]);
 
   const rpcFallback = !isIndexerConfigured();
-  const storageCount =
-    fullStorage.length > 0
-      ? fullStorage.length
-      : (info?.instanceStorage ?? []).length;
 
   return (
     <div>
@@ -101,6 +107,11 @@ export default async function ContractPage({ params }: Props) {
           />
         </section>
 
+        <ContractsSharingWasm
+          contracts={wasmSiblings.contracts}
+          total={wasmSiblings.total}
+        />
+
         {wasm && wasm.functions.length > 0 && (
           <section>
             <h2 className="text-lg font-semibold mb-3">Invoke (simulate)</h2>
@@ -116,7 +127,6 @@ export default async function ContractPage({ params }: Props) {
         <IndexerStatus cursor={indexerCursor} />
 
         <section>
-          <SectionHeader title="Storage" count={storageCount} />
           <ContractStorageView
             contractId={contractId}
             instanceStorage={info?.instanceStorage ?? []}

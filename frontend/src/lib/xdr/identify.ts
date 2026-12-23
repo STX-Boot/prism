@@ -4,6 +4,11 @@ import {
   encodeMuxedAccountToAddress,
   xdr,
 } from "@stellar/stellar-sdk";
+import {
+  CANDIDATE_XDR_TYPES,
+  isXdrTypeName,
+  type XdrTypeName,
+} from "@/lib/xdr-types";
 import { decodeScVal, scValToDisplay } from "./display";
 import {
   decodeAuthorizationEntry,
@@ -14,30 +19,12 @@ import {
   getResourceUsage,
   v1Tx,
 } from "./invocation";
+import { decodeLedgerKey } from "./ledger-key";
 import { specTypeToString } from "./spec";
 import type { TransactionPreconditions } from "@/types";
 
-/**
- * XDR types the decoder will try when handed an unlabelled base64 blob, in the
- * order it tries them. ScVal sits last on purpose: it is by far the most
- * permissive type, so anything that also parses as a richer type should be
- * reported as that type instead.
- */
-const CANDIDATE_XDR_TYPES = [
-  "TransactionEnvelope",
-  "TransactionResult",
-  "TransactionMeta",
-  "LedgerEntry",
-  "LedgerKey",
-  "ScSpecEntry",
-  "SorobanAuthorizationEntry",
-  "SorobanTransactionData",
-  "ContractEvent",
-  "DiagnosticEvent",
-  "ScVal",
-] as const;
-
-export type XdrTypeName = (typeof CANDIDATE_XDR_TYPES)[number];
+export { CANDIDATE_XDR_TYPES, isXdrTypeName };
+export type { XdrTypeName };
 
 export interface XdrField {
   label: string;
@@ -52,6 +39,11 @@ export interface XdrDecodeResult {
    * summarized, so `fields` is empty and the reader should be told so.
    */
   partial: boolean;
+  /**
+   * Every candidate type that round-tripped identically, populated when more
+   * than one candidate matched so the UI can let the user switch between them.
+   */
+  matchingTypes?: XdrTypeName[];
 }
 
 /**
@@ -71,6 +63,31 @@ export function normalizeBase64(input: string): string {
   return input.replace(/\s+/g, "");
 }
 
+function xdrCodec(name: XdrTypeName) {
+  return xdr[name] as unknown as typeof xdr.ScVal;
+}
+
+/**
+ * Return every candidate XDR type that round-trips `input` identically
+ * (decode, re-encode, compare base64 bytes), in candidate priority order.
+ */
+export function identifyXdrMatches(input: string): XdrTypeName[] {
+  const base64 = normalizeBase64(input);
+  if (!base64) return [];
+
+  const matches: XdrTypeName[] = [];
+  for (const name of CANDIDATE_XDR_TYPES) {
+    try {
+      if (xdrCodec(name).fromXDR(base64, "base64").toXDR("base64") === base64) {
+        matches.push(name);
+      }
+    } catch {
+      // Not this type — keep going.
+    }
+  }
+  return matches;
+}
+
 /**
  * Identify which XDR type a base64 blob actually is.
  *
@@ -81,24 +98,7 @@ export function normalizeBase64(input: string): string {
  * match, not a prefix that happened to parse.
  */
 export function identifyXdr(input: string): XdrTypeName | null {
-  const base64 = normalizeBase64(input);
-  if (!base64) return null;
-
-  for (const name of CANDIDATE_XDR_TYPES) {
-    try {
-      const type = xdr[name] as unknown as {
-        fromXDR(
-          data: string,
-          format: "base64"
-        ): { toXDR(format: "base64"): string };
-      };
-      if (type.fromXDR(base64, "base64").toXDR("base64") === base64)
-        return name;
-    } catch {
-      // Not this type — keep going.
-    }
-  }
-  return null;
+  return identifyXdrMatches(input)[0] ?? null;
 }
 
 function muxedAccountToAddress(account: xdr.MuxedAccount): string {
@@ -377,19 +377,18 @@ function trustlineFlagsToString(flags: number): string {
 }
 
 function ledgerKeyFields(key: xdr.LedgerKey): XdrField[] {
-  const kind = key.switch().name;
-  const fields: XdrField[] = [{ label: "Key type", value: kind }];
+  const decoded = decodeLedgerKey(key);
+  const fields: XdrField[] = [{ label: "Key type", value: key.switch().name }];
+  if (decoded.kind !== "other") {
+    fields.push({ label: "Label", value: decoded.label });
+  }
 
-  try {
-    if (kind === "contractData") {
-      const data = key.contractData();
+  switch (decoded.kind) {
+    case "contractData":
       fields.push(
-        {
-          label: "Contract",
-          value: Address.fromScAddress(data.contract()).toString(),
-        },
-        { label: "Durability", value: data.durability().name },
-        { label: "Storage key", value: scValToDisplay(data.key()) }
+        { label: "Contract", value: decoded.contract },
+        { label: "Durability", value: decoded.durability },
+        { label: "Storage key", value: decoded.key }
       );
     } else if (kind === "contractCode") {
       fields.push({
@@ -629,21 +628,46 @@ function summarize(type: XdrTypeName, base64: string): XdrField[] {
 
 /**
  * Decode an arbitrary base64 XDR blob into a labelled, human-readable summary.
- * Returns null when the input isn't valid XDR of any type Prism understands.
+ *
+ * When `chosenType` is omitted, Prism tries every candidate type and picks the
+ * first that round-trips byte-for-byte. When `chosenType` is given, Prism
+ * decodes explicitly as that type (even if another candidate would have won
+ * auto-detection, or if the blob doesn't round-trip cleanly). Returns null
+ * when the input cannot be parsed as the chosen or any recognized type.
  *
  * This is deliberately a summary of the fields that matter when debugging a
  * Soroban transaction, not an exhaustive dump of every XDR field.
  */
-export function decodeAnyXdr(input: string): XdrDecodeResult | null {
-  const type = identifyXdr(input);
+export function decodeAnyXdr(
+  input: string,
+  chosenType?: XdrTypeName
+): XdrDecodeResult | null {
+  const base64 = normalizeBase64(input);
+  if (!base64) return null;
+
+  const matches = identifyXdrMatches(base64);
+  const type = chosenType ?? matches[0] ?? null;
   if (!type) return null;
 
-  const base64 = normalizeBase64(input);
+  if (chosenType) {
+    try {
+      xdrCodec(chosenType).fromXDR(base64, "base64");
+    } catch {
+      return null;
+    }
+  }
+
+  const matchingTypes = matches.length > 1 ? { matchingTypes: matches } : {};
   try {
-    return { type, fields: summarize(type, base64), partial: false };
+    return {
+      type,
+      fields: summarize(type, base64),
+      partial: false,
+      ...matchingTypes,
+    };
   } catch {
-    // The type round-tripped but a field accessor didn't behave as expected.
+    // The type parsed, but a field accessor didn't behave as expected.
     // Report the type we're confident about, flagged so the page can say so.
-    return { type, fields: [], partial: true };
+    return { type, fields: [], partial: true, ...matchingTypes };
   }
 }

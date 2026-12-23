@@ -112,74 +112,40 @@ export default function ContractOverview({
       )}
       {info.lastModifiedLedgerSeq !== undefined && (
         <DetailRow
-          label="Executable"
-          value={
-            info.executable === "wasm"
-              ? "WASM contract"
-              : "Stellar Asset Contract"
-          }
+          label="Last Modified Ledger"
+          value={`#${formatNumber(info.lastModifiedLedgerSeq)}`}
         />
-        {info.assetDetails && (
-          <>
-            {info.assetDetails.name && (
-              <DetailRow label="Name" value={info.assetDetails.name} />
-            )}
-            {info.assetDetails.symbol && (
-              <DetailRow label="Symbol" value={info.assetDetails.symbol} />
-            )}
-            {info.assetDetails.decimals !== undefined && (
-              <DetailRow
-                label="Decimals"
-                value={String(info.assetDetails.decimals)}
-              />
-            )}
-            {assetIssuer && (
-              <DetailRow
-                label="Issuer"
-                value={assetIssuer}
-                mono
-                link={`/account/${assetIssuer}`}
-              />
-            )}
-          </>
-        )}
-        {info.wasmHash && (
-          <DetailRow label="WASM Hash" value={info.wasmHash} mono />
-        )}
-        {wasm && (
-          <DetailRow
-            label="WASM Size"
-            value={`${formatNumber(wasm.size)} bytes`}
-          />
-        )}
-        {info.liveUntilLedgerSeq !== undefined && (
-          <DetailRow
-            label="Live Until Ledger"
-            value={`#${formatNumber(info.liveUntilLedgerSeq)}`}
-          />
-        )}
-        {info.lastModifiedLedgerSeq !== undefined && (
-          <DetailRow
-            label="Last Modified Ledger"
-            value={`#${formatNumber(info.lastModifiedLedgerSeq)}`}
-          />
-        )}
-        {info.creator && (
-          <DetailRow
-            label="Creator"
-            value={info.creator}
-            mono
-            link={`/account/${info.creator}`}
-          />
-        )}
-        {info.deploymentLedger !== undefined && (
-          <DetailRow
-            label="Deployment Ledger"
-            value={`#${formatNumber(info.deploymentLedger)}`}
-            link={`/ledger/${info.deploymentLedger}`}
-          />
-        )}
-      </dl>
+      )}
+      {info.creator && (
+        <DetailRow
+          label="Creator"
+          value={info.creator}
+          mono
+          link={`/account/${info.creator}`}
+        />
+      )}
+      {info.deploymentLedger !== undefined && (
+        <DetailRow
+          label="Deployment Ledger"
+          value={`#${formatNumber(info.deploymentLedger)}`}
+          link={`/ledger/${info.deploymentLedger}`}
+        />
+      )}
+      {wasm?.build?.env && (
+        <DetailRow
+          label="Protocol Version"
+          value={wasm.build.env.interfaceVersion}
+        />
+      )}
+      {wasm?.build?.meta?.map((entry) => {
+        const label =
+          entry.key === "rssdkver"
+            ? "Soroban SDK Version"
+            : entry.key === "rsver"
+              ? "Rust Version"
+              : entry.key;
+        return <DetailRow key={entry.key} label={label} value={entry.value} />;
+      })}
 
       {wasmUpgrades.length > 0 && (
         <div className="pt-2">

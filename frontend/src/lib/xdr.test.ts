@@ -287,6 +287,29 @@ describe("coerceArgInput integer ranges", () => {
   );
 });
 
+describe("coerceArgInput Timepoint and Duration", () => {
+  it.each([
+    ["Timepoint", "scvTimepoint"],
+    ["Duration", "scvDuration"],
+  ])("encodes %s as its unsigned 64-bit ScVal", (type, scvName) => {
+    expect(coerceArgInput("0", type).switch().name).toBe(scvName);
+    expect(coerceArgInput("18446744073709551615", type).switch().name).toBe(
+      scvName
+    );
+  });
+
+  it.each(["Timepoint", "Duration"])(
+    "rejects invalid %s input",
+    (type) => {
+      for (const bad of ["", "-1", "1.5", "18446744073709551616", "abc"]) {
+        expect(() => coerceArgInput(bad, type)).toThrow(
+          `is not a valid ${type}.`
+        );
+      }
+    }
+  );
+});
+
 describe("parseContractSpec", () => {
   function functionEntry(doc = "", inputType = xdr.ScSpecTypeDef.scSpecTypeU32()) {
     return xdr.ScSpecEntry.scSpecEntryFunctionV0(
@@ -1197,6 +1220,7 @@ describe("coerceArgInput with the contract's own types", () => {
       kind: "enum",
       name: "Level",
       cases: [
+        { name: "Zero", value: 0 },
         { name: "Low", value: 1 },
         { name: "High", value: 9 },
       ],
@@ -1259,6 +1283,13 @@ describe("coerceArgInput with the contract's own types", () => {
   it("encodes a u32 enum by case name or discriminant", () => {
     expect(coerceArgInput("High", "Level", types).u32()).toBe(9);
     expect(coerceArgInput("9", "Level", types).u32()).toBe(9);
+    expect(coerceArgInput("0", "Level", types).u32()).toBe(0);
+  });
+
+  it("rejects empty enum input and lists the cases", () => {
+    expect(() => coerceArgInput("", "Level", types)).toThrow(
+      /Level has no case \(empty\).*Zero, Low, High/
+    );
   });
 
   it("recurses so a struct can hold the contract's other types", () => {
@@ -1278,6 +1309,9 @@ describe("coerceArgInput with the contract's own types", () => {
     expect(() => coerceArgInput('{"author":"G"}', "Note", types)).toThrow(
       /missing field\(s\): revision/
     );
+    expect(() =>
+      coerceArgInput('{"author":"G","revision":1,"amout":5}', "Note", types)
+    ).toThrow(/unknown field\(s\): amout.*Declared fields: author, revision/);
     expect(() => coerceArgInput("Nope", "Level", types)).toThrow(
       /no case Nope/
     );

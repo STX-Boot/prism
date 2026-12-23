@@ -13,12 +13,17 @@ export {
   parseContractSpec,
   parseContractTypes,
   parseContractEvents,
+  parseContractWasmSpec,
+  parseContractBuildMeta,
+  _setSpecSectionReaderForTesting,
 } from "./spec";
 export type {
   ParsedFunctionSpec,
   EventParamSpec,
   ParsedEventSpec,
   ParsedTypeDef,
+  ContractBuildMeta,
+  ParsedContractSpec,
 } from "./spec";
 export {
   decodeInvocations,

@@ -25,9 +25,8 @@ import {
   decodeSimulationAuthorizations,
   decodeSimulationEvents,
   decodeSimulationFootprint,
-  parseContractEvents,
-  parseContractSpec,
-  parseContractTypes,
+  describeAuthorizations,
+  parseContractWasmSpec,
   scValToDisplay,
   scValTypeLabel,
   type ParsedTypeDef,
@@ -358,11 +357,15 @@ export async function getContractWasmInfo(
     }
 
     const wasm = await server().getContractWasmByContractId(contractId);
+    // Parse once: the spec section is read once and all entry kinds are
+    // extracted from that single pass.
+    const parsed = parseContractWasmSpec(wasm);
     const result: ContractWasmInfo = {
       size: wasm.length,
-      functions: parseContractSpec(wasm),
-      events: parseContractEvents(wasm),
-      types: parseContractTypes(wasm),
+      functions: parsed.functions,
+      events: parsed.events,
+      types: parsed.types,
+      build: parsed.build,
     };
 
     if (info?.wasmHash) {

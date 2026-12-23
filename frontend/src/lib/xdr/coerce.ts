@@ -167,7 +167,15 @@ export function coerceArgInput(
     return nativeToScVal(parseInteger(raw, specType, INTEGER_BOUNDS.i128), {
       type: "i128",
     });
-  if (t === "symbol") return nativeToScVal(raw, { type: "symbol" });
+  if (t === "symbol") {
+    const symbol = raw.trim();
+    if (symbol.length === 0 || symbol.length > 32 || !/^[A-Za-z0-9_]+$/.test(symbol)) {
+      throw new Error(
+        `"${symbol}" is not a valid Symbol. Symbols must be 1 to 32 characters using only letters, numbers, and underscores.`
+      );
+    }
+    return nativeToScVal(symbol, { type: "symbol" });
+  }
   if (t === "string") return nativeToScVal(raw, { type: "string" });
   if (t === "address") {
     // Checked here rather than left to the SDK, whose error for a mistyped
